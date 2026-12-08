@@ -132,6 +132,7 @@ const title = computed(() => {
 
 const createModel = reactive<Record<string, any>>({})
 const saving = ref(false)
+defineExpose({ saving })
 
 // Whether creation is currently permitted. Reactive (a getter on the injected
 // edit context) so the Create button disables if `creatable` flips off after the

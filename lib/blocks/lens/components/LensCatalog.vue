@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { useDebounceFn, useElementSize } from '@vueuse/core'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useDebounceFn, useElementSize, useVModel } from '@vueuse/core'
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import SButton from '../../../components/SButton.vue'
 import SDivider from '../../../components/SDivider.vue'
 import { useMutation, useQuery } from '../../../composables/Api'
@@ -85,6 +85,12 @@ export interface Props {
   // narrow the result to just that single column on backends that treat
   // an empty `select` as "use defaults".
   indexField?: string
+
+  // v-model:sheet-id opens this record without changing the table query. null closes it.
+  sheetId?: string | number | null
+
+  // Additional text columns that open the detail sheet when they have no other action.
+  sheetOpenFields?: string[]
 
   // Fields that are clickable to emit `cell-clicked` event when clicked.
   clickableFields?: string[]
@@ -210,7 +216,10 @@ const emit = defineEmits<{
   'sort-updated': [sort: LensQuerySort[]]
   'overrides-updated': [overrides: Record<string, Partial<FieldData>>]
   'cell-clicked': [value: any, record: any]
+  'update:sheetId': [id: string | number | null]
 }>()
+
+const sheetId = useVModel(props, 'sheetId', emit)
 
 const { t } = useTrans({
   en: {
@@ -811,8 +820,14 @@ function onNext() {
 const endpointBase = computed(() => props.endpoint.replace(/\/search$/, ''))
 
 const sheet = usePower()
+const detailSheet = useTemplateRef<InstanceType<typeof LensSheet>>('detailSheet')
 const sheetMode = ref<'view' | 'create'>('view')
 const sheetRecord = ref<Record<string, any> | null>(null)
+const openRecordId = computed<string | number | null>(() =>
+  sheet.state.value && sheetMode.value === 'view' && sheetRecord.value ? resolveId(sheetRecord.value) ?? null : null
+)
+const linkedRecordIsOffPage = computed(() => sheetId.value != null && openRecordId.value != null
+  && sheetRecord.value !== null && !result.value?.data.includes(sheetRecord.value))
 
 // Whether the open detail sheet is still loading its full record via `/show`.
 // The sheet opens immediately (so a click gives instant feedback) and shows a
@@ -848,7 +863,7 @@ const writeChains = new Map<string, Promise<unknown>>()
 // mid-write can avoid overwriting its optimistic values with stale data.
 const pendingByRecord = new Map<any, number>()
 
-// Monotonic token for the in-flight `openSheet` `/show` request, so a newer
+// Monotonic token for the in-flight `/show` request, so a newer
 // open (another row, or the create form) supersedes an older one and the stale
 // detail fetch doesn't open over it when it resolves.
 let showRequestSeq = 0
@@ -862,6 +877,10 @@ let reconcileToken = 0
 function resolveId(record: Record<string, any>): any {
   const v = record?.[idField.value]
   return v !== null && typeof v === 'object' ? v.value : v
+}
+
+function findListRow(id: string | number): Record<string, any> | undefined {
+  return result.value?.data.find((row) => resolveId(row) === id)
 }
 
 // Resolve a human-facing label for a record — the index field's display value
@@ -895,7 +914,13 @@ const { execute: executeDelete } = useMutation((http, id: any) =>
 // catalog doesn't render as columns (e.g. long-form descriptions).
 const { execute: executeShow } = useMutation((http, id: any) =>
   http.post<LensResult & { data: Record<string, any> }>(`${endpointBase.value}/show`, {
-    entity: entityName.value, id, settings: { lang }
+    entity: entityName.value, id, settings: { lang },
+    // An off-page sheet has no list row to supply its formatted identifier.
+    select: linkedRecordIsOffPage.value && result.value
+      ? Object.values(result.value.fields)
+          .filter((field) => field.showOnDetail !== false || field.key === idField.value)
+          .map((field) => field.key)
+      : undefined
   })
 )
 
@@ -992,7 +1017,7 @@ function applyLatest(): void {
   // assign over these rows or re-raise the error after they've been applied.
   searchToken++
   prevFetchInput = null
-  rebindOpenSheet()
+  void rebindOpenSheet()
 }
 
 // When `result` is replaced wholesale (the refresh banner, or a forced refresh),
@@ -1000,14 +1025,19 @@ function applyLatest(): void {
 // object, so later sheet edits would mutate the orphan and stop reflecting in the
 // table. Rebind to the matching fresh row — carrying over any detail-only fields
 // already loaded via `/show` (the search result omits them) so the sheet keeps
-// showing them — or close the sheet if the row is no longer present.
-function rebindOpenSheet(): void {
+// showing them. A linked sheet need not have a row on this page.
+async function rebindOpenSheet(): Promise<void> {
   if (!result.value) { return }
   if (!sheet.state.value || sheetMode.value !== 'view' || !sheetRecord.value) { return }
   const id = resolveId(sheetRecord.value)
-  const match = result.value.data.find((r) => resolveId(r) === id)
+  const match = findListRow(id)
   if (!match) {
-    sheet.off()
+    // When an edit moves the record outside the filter, only /show has its saved values.
+    if (sheetId.value != null) {
+      await loadSheetDetail(id)
+    } else {
+      closeSheet()
+    }
     return
   }
   for (const key of Object.keys(sheetRecord.value)) {
@@ -1045,7 +1075,7 @@ async function forceRefresh(): Promise<void> {
   if (token === searchToken) {
     searchError.value = false
   }
-  rebindOpenSheet()
+  await rebindOpenSheet()
 }
 
 // Re-runs the current query against the endpoint, preserving the catalog's
@@ -1075,7 +1105,7 @@ async function refreshCatalog(): Promise<void> {
 // and `editable` flipping on with the identifier unchanged must leave an open
 // read-only sheet alone (viewing is the default; its record is still valid).
 watch(idField, () => {
-  if (sheet.state.value && sheetMode.value === 'view') { sheet.off() }
+  if (sheet.state.value && sheetMode.value === 'view') { closeSheet() }
 })
 
 // When the effective row identifier appears or changes while editing is enabled,
@@ -1105,6 +1135,24 @@ watch(
 // diverged row can be restored via the refresh banner).
 function hasPendingWrite(recordId: any): boolean {
   return pendingByRecord.has(recordId)
+}
+
+function finishWrite(id: any): void {
+  const remaining = (pendingByRecord.get(id) ?? 1) - 1
+  if (remaining > 0) {
+    pendingByRecord.set(id, remaining)
+  } else {
+    pendingByRecord.delete(id)
+    // A list refresh cannot restore a rejected edit (or a server-formatted value)
+    // on a record outside the current page.
+    if (openRecordId.value === id && linkedRecordIsOffPage.value) { void loadSheetDetail(id) }
+  }
+  pendingWrites.value--
+  if (pendingWrites.value === 0) {
+    const errored = batchErrored
+    batchErrored = false
+    void reconcile(errored)
+  }
 }
 
 // Compose the failure snackbar: name the affected row when we have a label, then
@@ -1173,23 +1221,7 @@ function trackWrite(
       if (writeChains.get(key) === current) {
         writeChains.delete(key)
       }
-      const remaining = (pendingByRecord.get(recordId) ?? 1) - 1
-      if (remaining > 0) {
-        pendingByRecord.set(recordId, remaining)
-      } else {
-        pendingByRecord.delete(recordId)
-      }
-      pendingWrites.value--
-      if (pendingWrites.value === 0) {
-        const errored = batchErrored
-        batchErrored = false
-        // Reconcile on error too: a failed write left its optimistic edit on the
-        // row, so the canonical state now diverges and the refresh banner becomes
-        // the user's one-click path to restore it (labelled as a recovery). If the
-        // reconcile itself fails, no banner shows and the snackbar's reload
-        // guidance is the fallback.
-        reconcile(errored)
-      }
+      finishWrite(recordId)
     })
 }
 
@@ -1263,7 +1295,7 @@ function patch(record: Record<string, any>, values: Record<string, any>): void {
 //     in-flight reconcile or search, so a request that predates the write can't
 //     reassign stale rows mid-flight;
 //   - `pendingWrites` locks the query controls while it's in flight, and
-//     `pendingByRecord` arms `openSheet`'s `/show` stale-read guard;
+//     `pendingByRecord` arms the `/show` stale-read guard;
 //   - writes to the same record+columns serialize on `writeChains` (last issued
 //     wins, and a delete gates on them);
 //   - only the submitted columns are patched — not the whole row, so a concurrent
@@ -1321,18 +1353,7 @@ async function saveBlocking(record: Record<string, any>, values: Record<string, 
     if (writeChains.get(key) === run) {
       writeChains.delete(key)
     }
-    const remaining = (pendingByRecord.get(id) ?? 1) - 1
-    remaining > 0 ? pendingByRecord.set(id, remaining) : pendingByRecord.delete(id)
-    pendingWrites.value--
-    if (pendingWrites.value === 0) {
-      // Drive the post-batch reconcile like trackWrite does — this write shares
-      // the `pendingWrites` batch, so when it settles last it must forward (and
-      // reset) `batchErrored` so a concurrent failed write's diverged row still
-      // gets the recovery banner, and the flag doesn't leak into the next batch.
-      const errored = batchErrored
-      batchErrored = false
-      reconcile(errored)
-    }
+    finishWrite(id)
   }
 }
 
@@ -1437,7 +1458,12 @@ function remove(record: Record<string, any>): void {
   trackWrite(id, `${id}:__delete__`, 'delete', resolveLabel(record), () => gate.then(() => executeDelete(id)))
 }
 
-async function openSheet(record: Record<string, any>): Promise<void> {
+function closeSheet(): void {
+  if (openRecordId.value != null) { sheetId.value = null }
+  sheet.off()
+}
+
+function showRecord(record: Record<string, any>): void {
   // Open immediately with a spinner (instant feedback so the user doesn't click
   // the id cell again), then load the full record (detail-only fields not
   // selected as columns) and render it. A newer open (another row, or the
@@ -1448,6 +1474,10 @@ async function openSheet(record: Record<string, any>): Promise<void> {
   sheetLoading.value = true
   sheetError.value = false
   sheet.on()
+  void loadSheetDetail(id)
+}
+
+async function loadSheetDetail(id: string | number): Promise<void> {
   const seq = ++showRequestSeq
   // Snapshot whether the record had a write in flight when `/show` is issued:
   // the read can return pre-sync data, so even if the write finishes before
@@ -1460,9 +1490,14 @@ async function openSheet(record: Record<string, any>): Promise<void> {
     // `/show` was in flight, and the detail must land on the row the sheet is
     // actually showing (else it renders without the detail-only fields). The seq
     // guard ensures this is still the same logical record (a newer open bumps it).
-    const target = sheetRecord.value
-    if (seq === showRequestSeq && target) {
-      if (pendingAtIssue || hasPendingWrite(id)) {
+    if (seq === showRequestSeq && sheetRecord.value && openRecordId.value != null) {
+      // A URL may supply "1" while the backend identifies the list row as 1.
+      // Bind to the backend's ID so the sheet and the table edit the same object.
+      const recordId = resolveId(res.data) ?? id
+      const target = findListRow(recordId) ?? sheetRecord.value
+      sheetRecord.value = target
+      sheetError.value = false
+      if (pendingAtIssue || hasPendingWrite(recordId)) {
         // The record had/has an in-flight write, so `/show` may have read the
         // backend before it synced. Don't overwrite the optimistic values
         // already on the row; only fill in detail-only fields not yet present.
@@ -1488,6 +1523,18 @@ async function openSheet(record: Record<string, any>): Promise<void> {
   }
 }
 
+// Let a pending create finish before reusing its sheet for another record.
+const canOpenLinkedRecord = computed(() => !!result.value?.fields && !detailSheet.value?.saving)
+watch([sheetId, canOpenLinkedRecord], ([id, ready]) => {
+  // A URL can reflect the already-open numeric ID as a string.
+  if (!ready || id === undefined || id?.toString() === openRecordId.value?.toString()) { return }
+  if (id === null) {
+    sheet.off()
+  } else {
+    showRecord(findListRow(id) ?? { [idField.value]: id })
+  }
+}, { immediate: true })
+
 function openCreate(): void {
   // Creation is enabled by `creatable`, which defaults to on for an editable
   // catalog. Honor it here even though this method is exposed (and provided to
@@ -1495,9 +1542,10 @@ function openCreate(): void {
   if (!props.editable || !props.creatable) {
     return
   }
-  // Supersede any in-flight openSheet `/show` so it can't open over the create
+  // Supersede any in-flight `/show` so it can't open over the create
   // form when it resolves.
   showRequestSeq++
+  if (openRecordId.value != null) { sheetId.value = null }
   sheetRecord.value = null
   sheetMode.value = 'create'
   sheetLoading.value = false
@@ -1567,7 +1615,11 @@ provideLensEdit({
   saveBlocking,
   create,
   remove,
-  openSheet,
+  openSheet(record) {
+    // Emit user intent even if the parent has not finished its previous navigation.
+    sheetId.value = resolveId(record)
+    showRecord(record)
+  },
   openCreate,
   refresh: refreshCatalog
 })
@@ -1711,6 +1763,7 @@ defineExpose({
             :index-field="tableIndexField"
             :selected
             :clickable-fields
+            :sheet-open-fields
             :inline-editable
             @filter-updated="onInlineFilterUpdated"
             @sort-updated="onSortUpdated"
@@ -1753,7 +1806,8 @@ defineExpose({
     </SModal>
 
     <LensSheet
-      v-if="(editable || rowsCarryIndexField) && result?.fields"
+      v-if="(editable || rowsCarryIndexField || sheetId != null) && result?.fields"
+      ref="detailSheet"
       :open="sheet.state.value"
       :mode="sheetMode"
       :entity="entityName"
@@ -1763,7 +1817,7 @@ defineExpose({
       :fields="result.fields"
       :index-field="idField"
       :width="sheetWidth"
-      @close="sheet.off"
+      @close="closeSheet"
     >
       <template v-if="$slots['sheet-title-after']" #title-after="s">
         <slot name="sheet-title-after" v-bind="s" />
