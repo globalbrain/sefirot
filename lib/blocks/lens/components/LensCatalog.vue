@@ -863,10 +863,9 @@ const writeChains = new Map<string, Promise<unknown>>()
 // mid-write can avoid overwriting its optimistic values with stale data.
 const pendingByRecord = new Map<any, number>()
 
-// Monotonic token for the in-flight `/show` request, so a newer
-// open (another row, or the create form) supersedes an older one and the stale
-// detail fetch doesn't open over it when it resolves.
-let showRequestSeq = 0
+// Only the active detail read may update the sheet. Track writes that settle
+// during it by their backend IDs, which a URL may have supplied as strings.
+let activeDetailRead: { settledWrites: Set<string | number> } | null = null
 
 // Monotonic token for the in-flight reconcile fetch, so a newer batch's
 // reconcile supersedes an older one still in flight.
@@ -1138,6 +1137,7 @@ function hasPendingWrite(recordId: any): boolean {
 }
 
 function finishWrite(id: any): void {
+  activeDetailRead?.settledWrites.add(id)
   const remaining = (pendingByRecord.get(id) ?? 1) - 1
   if (remaining > 0) {
     pendingByRecord.set(id, remaining)
@@ -1467,7 +1467,7 @@ function showRecord(record: Record<string, any>): void {
   // Open immediately with a spinner (instant feedback so the user doesn't click
   // the id cell again), then load the full record (detail-only fields not
   // selected as columns) and render it. A newer open (another row, or the
-  // create form) supersedes this one via the token.
+  // create form) supersedes this request.
   const id = resolveId(record)
   sheetRecord.value = record
   sheetMode.value = 'view'
@@ -1478,31 +1478,36 @@ function showRecord(record: Record<string, any>): void {
 }
 
 async function loadSheetDetail(id: string | number): Promise<void> {
-  const seq = ++showRequestSeq
-  // Snapshot whether the record had a write in flight when `/show` is issued:
-  // the read can return pre-sync data, so even if the write finishes before
-  // `/show` resolves we must not overwrite the optimistic value.
-  const pendingAtIssue = hasPendingWrite(id)
+  const read = { settledWrites: new Set<string | number>() }
+  activeDetailRead = read
   try {
     const res = await executeShow(id)
     // Merge into the *current* sheet record, not the one captured at call time: a
     // direct refresh may have rebound `sheetRecord` to a fresh row object while
     // `/show` was in flight, and the detail must land on the row the sheet is
-    // actually showing (else it renders without the detail-only fields). The seq
-    // guard ensures this is still the same logical record (a newer open bumps it).
-    if (seq === showRequestSeq && sheetRecord.value && openRecordId.value != null) {
+    // actually showing (else it renders without the detail-only fields).
+    if (read === activeDetailRead && sheetRecord.value && openRecordId.value != null) {
       // A URL may supply "1" while the backend identifies the list row as 1.
       // Bind to the backend's ID so the sheet and the table edit the same object.
       const recordId = resolveId(res.data) ?? id
-      const target = findListRow(recordId) ?? sheetRecord.value
+      const row = findListRow(recordId)
+      const pending = hasPendingWrite(recordId)
+      const settled = read.settledWrites.has(recordId)
+      if (settled && !pending && !row && linkedRecordIsOffPage.value) {
+        // A reopened off-page sheet has no list row with the edited values.
+        await loadSheetDetail(recordId)
+        return
+      }
+      const target = row ?? sheetRecord.value
       sheetRecord.value = target
       sheetError.value = false
-      if (pendingAtIssue || hasPendingWrite(recordId)) {
+      if (settled || pending) {
         // The record had/has an in-flight write, so `/show` may have read the
         // backend before it synced. Don't overwrite the optimistic values
-        // already on the row; only fill in detail-only fields not yet present.
+        // already on the row. Fill in missing fields and resolve a URL placeholder
+        // to its backend ID so finishWrite can refresh an off-page sheet.
         for (const k of Object.keys(res.data)) {
-          if (!(k in target)) {
+          if (!(k in target) || (k === idField.value && resolveId(target) !== recordId)) {
             target[k] = res.data[k]
           }
         }
@@ -1513,11 +1518,12 @@ async function loadSheetDetail(id: string | number): Promise<void> {
   } catch {
     // Detail load failed: surface an error in the sheet rather than render a
     // partial record (the user is asked to reload).
-    if (seq === showRequestSeq) {
+    if (read === activeDetailRead) {
       sheetError.value = true
     }
   } finally {
-    if (seq === showRequestSeq) {
+    if (read === activeDetailRead) {
+      activeDetailRead = null
       sheetLoading.value = false
     }
   }
@@ -1544,7 +1550,7 @@ function openCreate(): void {
   }
   // Supersede any in-flight `/show` so it can't open over the create
   // form when it resolves.
-  showRequestSeq++
+  activeDetailRead = null
   if (openRecordId.value != null) { sheetId.value = null }
   sheetRecord.value = null
   sheetMode.value = 'create'

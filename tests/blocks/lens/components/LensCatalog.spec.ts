@@ -128,6 +128,51 @@ describe('LensCatalog linked detail sheet', () => {
     expect(catalog.get('.save-title').text()).toBe('Draft')
   })
 
+  it.each([
+    { onPage: true, readFirst: true },
+    { onPage: true, readFirst: false },
+    { onPage: false, readFirst: true },
+    { onPage: false, readFirst: false }
+  ])('preserves an edit across a deep-link read (on page: $onPage, read finishes first: $readFirst)', async ({ onPage, readFirst }) => {
+    const write = Promise.withResolvers<void>()
+    const staleRead = Promise.withResolvers<void>()
+    let delayNextRead = false
+    let title = 'Draft'
+    vi.spyOn(Http.prototype, 'post').mockImplementation(async (url, input) => {
+      if (url === '/lens/search') {
+        return { ...mockSearch(input), data: onPage ? [detail(1, title).data] : [] }
+      }
+      if (url === '/lens/update') {
+        await write.promise
+        title = input.values.title
+      }
+      const snapshot = detail(1, title)
+      if (url === '/lens/show' && delayNextRead) {
+        delayNextRead = false
+        await staleRead.promise
+      }
+      return snapshot
+    })
+
+    const { catalog, sheetId } = mountCatalog(ref<SheetId>(1))
+    await flushPromises()
+    await catalog.get('.save-title').trigger('click')
+    await catalog.get('button.close').trigger('click')
+    delayNextRead = true
+    sheetId.value = '1'
+    await flushPromises()
+    expect(delayNextRead).toBe(false)
+
+    const [first, second] = readFirst ? [staleRead, write] : [write, staleRead]
+    first.resolve()
+    await flushPromises()
+    second.resolve()
+    await flushPromises()
+    expect(title).toBe('Edited')
+    expect(catalog.get('.save-title').text()).toBe('Edited')
+    if (onPage) { expect(catalog.vm.records()[0].title).toBe('Edited') }
+  })
+
   it('keeps the requested record open after a pending create finishes', async () => {
     const create = Promise.withResolvers<void>()
     const post = vi.spyOn(Http.prototype, 'post').mockImplementation(async (url, input) => {
