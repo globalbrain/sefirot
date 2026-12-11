@@ -154,6 +154,39 @@ describe('components/STable', () => {
     })
   })
 
+  describe('text cells', () => {
+    it('renders actions as buttons, links as links, and plain text without a control', async () => {
+      const record = { action: 'Open details', website: 'Website', name: 'Alice' }
+      const onClick = vi.fn()
+      const table = useTable({
+        orders: ['action', 'website', 'name'],
+        columns: {
+          action: { label: 'Action', cell: { type: 'text', onClick } },
+          website: { label: 'Website', cell: { type: 'text', link: 'https://example.com', onClick } },
+          name: { label: 'Name' }
+        },
+        records: [record]
+      })
+      const wrapper = mount(STable, { props: { options: table } })
+      await flushPromises()
+
+      const action = wrapper.get('.body .col-action button[type="button"]')
+      expect(action.text()).toBe(record.action)
+      await action.trigger('click')
+      expect(onClick).toHaveBeenCalledExactlyOnceWith(record.action, record)
+
+      const link = wrapper.get('.body .col-website a')
+      expect(link.attributes('href')).toBe('https://example.com')
+      expect(link.attributes('role')).toBeUndefined()
+      await link.trigger('click')
+      expect(onClick).toHaveBeenLastCalledWith(record.website, record)
+
+      const plain = wrapper.get('.body .col-name')
+      expect(plain.text()).toBe(record.name)
+      expect(plain.find('a, button, [role="button"]').exists()).toBe(false)
+    })
+  })
+
   describe('cell number', () => {
     it('displays `0` value', async () => {
       const table = useTable({

@@ -17,6 +17,7 @@ const props = defineProps<{
 
 const _color = computed(() => props.color ?? 'neutral')
 const _iconColor = computed(() => props.iconColor ?? _color.value)
+const isButton = computed(() => !!props.onClick && !props.link)
 
 const classes = computed(() => [
   props.align ?? 'left',
@@ -27,20 +28,21 @@ const classes = computed(() => [
 
 <template>
   <div class="STableCellText" :class="classes">
-    <SLink
+    <component
+      :is="isButton ? 'button' : SLink"
       v-if="text != null"
       class="container"
-      :href="link"
-      :role="onClick ? 'button' : null"
+      :type="isButton ? 'button' : undefined"
+      :href="link || undefined"
       @click="() => onClick?.(value, record)"
     >
-      <div v-if="icon" class="icon" :class="_iconColor">
+      <span v-if="icon" class="icon" :class="_iconColor">
         <component :is="icon" class="svg" />
-      </div>
-      <div class="text" :class="_color">
+      </span>
+      <span class="text" :class="_color">
         {{ text }}
-      </div>
-    </SLink>
+      </span>
+    </component>
   </div>
 </template>
 
@@ -57,6 +59,15 @@ const classes = computed(() => [
   .STableCellText.left &   { justify-content: flex-start; }
   .STableCellText.center & { justify-content: center; }
   .STableCellText.right &  { justify-content: flex-end; }
+}
+
+button.container {
+  width: 100%;
+
+  &:focus-visible {
+    outline: 2px solid var(--c-border-info-1);
+    outline-offset: -2px;
+  }
 }
 
 .text {
