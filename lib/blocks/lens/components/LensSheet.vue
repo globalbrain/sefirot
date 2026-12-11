@@ -23,6 +23,9 @@ const props = withDefaults(defineProps<{
   open: boolean
   mode?: 'view' | 'create'
   entity: string
+  // The requested ID is available even before a deep link has loaded.
+  recordId?: string | number | null
+  // Data from the list or detail endpoint. Null while neither has supplied a record.
   record?: Record<string, any> | null
   // Whether the record's full detail is still loading via `/show`. While true,
   // the view body shows a spinner instead of partial fields.
@@ -125,7 +128,7 @@ const title = computed(() => {
     return t.new_record
   }
   const id = props.record?.[props.indexField]
-  return (id && typeof id === 'object' ? id.display : id) ?? ''
+  return (id && typeof id === 'object' ? id.display : id) ?? props.recordId ?? ''
 })
 
 // --- Create mode form state ---
@@ -305,14 +308,16 @@ function requestClose() {
 // Content passed to the `#title-after` / `#before` / `#after` slots is declared in the page
 // that hosts the catalog, so it cannot `inject` the edit context (which is
 // provided inside `LensCatalog`, a child of that page). Expose the pieces a
-// slot needs as slot props instead: the rendered title, resolved record id, a
+// slot needs as slot props instead: the rendered title, requested record ID, a
 // record-bound partial `save`, the entity key, the sheet `mode` (so a slot can
 // render different content for create vs view), and `registerCreateExtension`
 // (so a create-mode slot can contribute extra keys to the create payload). This
 // keeps the generic sheet free of one-off concerns (badges, avatar upload,
 // social links, linked records) while still letting a page implement them.
 
-const resolvedId = computed(() => (props.record && edit ? edit.resolveId(props.record) : null))
+// Keep the requested ID as supplied (including a URL string). Standalone sheets
+// can supply just a record and resolve its ID through the edit context.
+const slotRecordId = computed(() => props.recordId ?? (props.record && edit ? edit.resolveId(props.record) : null))
 
 function saveRecord(values: Record<string, any>): Promise<void> {
   // Refuse to save until the full record has loaded. The slots render before the
@@ -334,7 +339,7 @@ function saveRecord(values: Record<string, any>): Promise<void> {
 const slotProps = computed(() => ({
   title: title.value,
   record: props.record ?? null,
-  id: resolvedId.value,
+  id: slotRecordId.value,
   entity: props.entity,
   // The sheet's current mode, so a slot can branch its content (e.g. show
   // editable inputs only while creating, and a read/edit view otherwise).
@@ -379,14 +384,14 @@ const slotProps = computed(() => ({
       <div class="body">
         <slot name="before" v-bind="slotProps" />
 
-        <template v-if="mode === 'view' && record">
+        <template v-if="mode === 'view'">
           <div v-if="loading" class="sheet-loading">
             <SSpinner class="sheet-loading-spinner" />
           </div>
           <div v-else-if="error" class="sheet-error">
             {{ t.load_error }}
           </div>
-          <div v-else class="sheet-rows">
+          <div v-else-if="record" class="sheet-rows">
             <template v-for="entry in detailFields" :key="entry.key">
               <LensSheetAvatarField
                 v-if="entry.fieldData.type === 'avatar'"

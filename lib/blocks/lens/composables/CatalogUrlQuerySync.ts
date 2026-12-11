@@ -65,6 +65,7 @@ export function useCatalogUrlQuerySync(
   })
 
   useUrlQuerySync(urlState, {
+    preserveOtherQueryParams: true,
     casts: {
       q: (v) => castQ(v),
       filters: (v) => castFilters(v) ?? cloneDeep(defaultFilters),
