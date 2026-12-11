@@ -26,6 +26,7 @@ const props = defineProps<{
   select?: string[]
   selected?: any[]
   indexField?: string
+  sheetOpenFields?: string[]
   // When set (and editing is enabled), cells for `showOnUpdate` fields
   // render a hover edit affordance that opens an inline editor.
   inlineEditable?: boolean
@@ -98,6 +99,7 @@ const columnBuild = computedAsync<ColumnBuild>(async () => {
   // produce `undefined` for indices past the new length — crashing
   // `Object.assign(_fieldData, ...)` below.
   const keys = [...columnKeys.value]
+  const sheetOpenFields = new Set(props.sheetOpenFields)
 
   // Build the list of columns based on the resolved column key list.
   for (const key of keys) {
@@ -202,6 +204,17 @@ const columnBuild = computedAsync<ColumnBuild>(async () => {
         type: 'component',
         component: editableCellComponent,
         props: { field, fieldKey: key }
+      }
+    } else if (edit?.viewable && sheetOpenFields.has(key)) {
+      const original = column.cell
+      column.cell = (value, row) => {
+        const cell = (typeof original === 'function' ? original(value, row) : original) ?? { type: 'text' }
+        if (cell.type !== 'text' || cell.link || cell.onClick) { return cell }
+        return {
+          ...cell,
+          color: field.tableEmptyText(value, row) !== null ? 'mute' : 'info',
+          onClick: () => edit.openSheet(row)
+        }
       }
     }
 
