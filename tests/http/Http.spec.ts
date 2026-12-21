@@ -1,5 +1,6 @@
 import { type FetchOptions, type FetchResponse, Http } from 'sefirot/http/Http'
 import { type HttpClient, useHttpConfig } from 'sefirot/stores/HttpConfig'
+import { saveAs } from 'sefirot/support/File'
 
 vi.mock('sefirot/support/File', () => ({
   saveAs: vi.fn()
@@ -516,6 +517,23 @@ describe('http/Http', () => {
 
     await expect(http.get('/api/items')).rejects.toBe(error)
     expect(client).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['attachment; filename="annual report.csv"', 'annual report.csv'],
+    [`attachment; filename="report.csv"; filename*=UTF-8''%E5%A0%B1%E5%91%8A.csv`, '報告.csv'],
+    ['attachment; filename', undefined],
+    [undefined, undefined]
+  ])('uses the download filename from Content-Disposition when available (%s)', async (header, filename) => {
+    vi.mocked(saveAs).mockClear()
+    const blob = new Blob(['content'])
+    const response = Object.assign(new Response(), { _data: blob })
+    if (header) { response.headers.set('Content-Disposition', header) }
+    const http = setupHttp(Object.assign(vi.fn(), { raw: async () => response }))
+
+    await http.download('/api/download')
+
+    expect(saveAs).toHaveBeenCalledExactlyOnceWith(blob, filename)
   })
 
   it('applies session recovery to raw download requests', async () => {

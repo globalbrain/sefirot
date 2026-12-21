@@ -1,5 +1,5 @@
-import { parse as parseContentDisposition } from '@tinyhttp/content-disposition'
 import { parse as parseCookie } from '@tinyhttp/cookie'
+import { parse as parseContentDisposition } from 'content-disposition'
 import { FetchError, type FetchOptions, type FetchResponse } from 'ofetch'
 import { stringify } from 'qs'
 import { saveAs } from '../support/File'
@@ -343,12 +343,12 @@ export class Http {
     const { _data: blob, headers } =
       await this.performRequestRaw<Blob>(url, { method: 'GET', responseType: 'blob', ...options })
 
-    let filename
+    let filename: string | undefined
     try {
       filename = parseContentDisposition(headers.get('Content-Disposition') || '').parameters.filename
     } catch {}
 
-    saveAs(blob, filename as string | undefined)
+    saveAs(blob, filename)
   }
 }
 
