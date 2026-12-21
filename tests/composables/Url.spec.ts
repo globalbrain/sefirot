@@ -44,6 +44,42 @@ describe('composables/Url', () => {
       wrapper.unmount()
     })
 
+    it('ignores prototype-polluting keys from the URL query', async () => {
+      const proto = Object.prototype as Record<string, any>
+      delete proto.polluted
+      delete proto.prototypedByConstructor
+
+      try {
+        const { wrapper, vm } = setupWithWrapper(() => {
+          const router = useRouter()
+
+          router.replace({
+            query: {
+              '__proto__.polluted': 'true',
+              'constructor.prototype.prototypedByConstructor': 'true',
+              'nested.value': 'safe'
+            }
+          })
+
+          const data = reactive({ page: 1, nested: { value: '' } })
+          useUrlQuerySync(data)
+          const route = useRoute()
+          return { data, route }
+        })
+
+        await expect.poll(() => vm.data.nested.value).toBe('safe')
+        expect(vm.route.query['__proto__.polluted']).toBeUndefined()
+        expect(Object.hasOwn(Object.prototype, 'polluted')).toBe(false)
+        expect(Object.hasOwn(Object.prototype, 'prototypedByConstructor')).toBe(false)
+        expect(({} as any).polluted).toBeUndefined()
+        expect(({} as any).prototypedByConstructor).toBeUndefined()
+        wrapper.unmount()
+      } finally {
+        delete proto.polluted
+        delete proto.prototypedByConstructor
+      }
+    })
+
     it('supports casting with the casts option', async () => {
       const { wrapper, vm } = setupWithWrapper(() => {
         const router = useRouter()
