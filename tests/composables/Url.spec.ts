@@ -147,6 +147,28 @@ describe('composables/Url', () => {
       wrapper.unmount()
     })
 
+    it('syncs only the initial state keys and preserves the rest of the current URL', async () => {
+      const { wrapper, vm } = setupWithWrapper(() => {
+        const data = reactive({ page: 1 })
+        useUrlQuerySync(data, { preserveOtherQueryParams: true, casts: { page: Number } })
+        return { data, route: useRoute(), router: useRouter() }
+      })
+
+      await vm.router.replace({ query: { page: '2', sheet: 'A', tag: ['a', 'b'] }, hash: '#list' })
+      expect(vm.data).toEqual({ page: 2 })
+
+      vm.data.page = 3
+      await expect.poll(() => vm.route.query.page).toBe('3')
+      expect(vm.route.query).toEqual({ page: '3', sheet: 'A', tag: ['a', 'b'] })
+      expect(vm.route.hash).toBe('#list')
+
+      await vm.router.replace({ query: { page: '3', flag: null }, hash: '#updated' })
+      vm.data.page = 1
+      await expect.poll(() => vm.route.query).toEqual({ flag: null })
+      expect(vm.route.hash).toBe('#updated')
+      wrapper.unmount()
+    })
+
     it('excludes specified keys from URL sync', async () => {
       const { wrapper, vm } = setupWithWrapper(() => {
         const data = reactive({

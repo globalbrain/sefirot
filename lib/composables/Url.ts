@@ -1,4 +1,6 @@
 import isEqual from 'lodash-es/isEqual'
+import omit from 'lodash-es/omit'
+import pick from 'lodash-es/pick'
 import { type MaybeRef, computed, nextTick, unref, watch } from 'vue'
 import { type LocationQuery, useRoute, useRouter } from 'vue-router'
 
@@ -6,6 +8,7 @@ export interface UseUrlQuerySyncOptions {
   casts?: Record<string, (value: any) => any>
   serializers?: Record<string, (value: any) => string>
   exclude?: string[]
+  preserveOtherQueryParams?: boolean
 }
 
 /**
@@ -17,24 +20,30 @@ export interface UseUrlQuerySyncOptions {
  */
 export function useUrlQuerySync(
   state: MaybeRef<Record<string, any>>,
-  { casts = {}, serializers = {}, exclude = [] }: UseUrlQuerySyncOptions = {}
+  { casts = {}, serializers = {}, exclude = [], preserveOtherQueryParams = false }: UseUrlQuerySyncOptions = {}
 ): void {
   const route = useRoute()
   const router = useRouter()
 
+  const stateKeys = preserveOtherQueryParams ? Object.keys(unref(state)).filter((key) => !exclude.includes(key)) : null
+  const syncedState = computed(() => {
+    const values = unref(state)
+    return stateKeys ? pick(values, stateKeys) : values
+  })
+
   const routeQuery = computed(() => ({
     path: route.path,
-    query: route.query
+    query: stateKeys ? pick(route.query, stateKeys) : route.query
   }))
 
-  const flattenedDefaultState = flattenObject(unref(state))
+  const flattenedDefaultState = flattenObject(syncedState.value)
 
   let isSyncing = false
 
   watch(
     routeQuery,
     async (to, from) => {
-      if (from && from.path !== to.path) {
+      if (from && (from.path !== to.path || (stateKeys && isEqual(from.query, to.query)))) {
         return
       }
 
@@ -48,7 +57,7 @@ export function useUrlQuerySync(
   )
 
   watch(
-    () => unref(state),
+    syncedState,
     async () => {
       if (!isSyncing) {
         isSyncing = true
@@ -60,7 +69,7 @@ export function useUrlQuerySync(
   )
 
   async function setState() {
-    const newState = unflattenObject({ ...flattenedDefaultState, ...normalizeQuery(route.query) })
+    const newState = unflattenObject({ ...flattenedDefaultState, ...normalizeQuery(routeQuery.value.query) })
     deepAssign(unref(state), newState)
 
     await nextTick()
@@ -68,7 +77,7 @@ export function useUrlQuerySync(
   }
 
   async function setQuery() {
-    const flattenedState = flattenObject(unref(state))
+    const flattenedState = flattenObject(syncedState.value)
     const newQuery: Record<string, any> = {}
 
     for (const key in flattenedState) {
@@ -77,7 +86,7 @@ export function useUrlQuerySync(
       }
     }
 
-    const currentQuery = normalizeQuery(route.query)
+    const currentQuery = normalizeQuery(routeQuery.value.query)
 
     // Both sides of this comparison hold deserialized values: `newQuery`
     // carries raw state values and `normalizeQuery` runs `casts` on the
@@ -86,7 +95,10 @@ export function useUrlQuerySync(
     // round-tripped value always look different from the state and cause
     // an endless replace loop.
     if (!isEqual(newQuery, currentQuery)) {
-      await router.replace({ query: unflattenObject(serializeQuery(newQuery)) })
+      const query = unflattenObject(serializeQuery(newQuery))
+      await router.replace(stateKeys
+        ? { query: { ...omit(route.query, stateKeys), ...query }, hash: route.hash }
+        : { query })
     }
   }
 

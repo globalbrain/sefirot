@@ -13,6 +13,7 @@ interface UseUrlQuerySyncOptions {
   casts?: Record<string, (value: string) => any>
   serializers?: Record<string, (value: any) => string>
   exclude?: string[]
+  preserveOtherQueryParams?: boolean
 }
 
 function useUrlQuerySync(
@@ -79,5 +80,16 @@ const options = {
 
 useUrlQuerySync(options, {
   exclude: ['perPage']
+})
+```
+
+### Preserve other query parameters
+
+Set `preserveOtherQueryParams: true` when the page uses other query parameters alongside the synced state. The helper syncs the top-level keys present in the initial state and preserves the other query parameters and the current hash.
+
+```ts
+useUrlQuerySync(reactive({ page: 1 }), {
+  preserveOtherQueryParams: true,
+  casts: { page: Number }
 })
 ```
