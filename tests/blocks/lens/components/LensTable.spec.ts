@@ -183,8 +183,8 @@ describe('blocks/lens/components/LensTable empty text', () => {
       lang = 'en',
       indexField = 'code',
       select,
-      sheetOpenFields
-    }: { editable?: boolean; lang?: 'en' | 'ja'; indexField?: string; select?: string[]; sheetOpenFields?: string[] } = {}
+      alsoOpenSheetFrom
+    }: { editable?: boolean; lang?: 'en' | 'ja'; indexField?: string; select?: string[]; alsoOpenSheetFrom?: string[] } = {}
   ) {
     const edit = makeEdit(editable, indexField)
     const Host = defineComponent({
@@ -193,7 +193,7 @@ describe('blocks/lens/components/LensTable empty text', () => {
         return () => h(LensTable, {
           loading: false,
           result: makeResult(data, select),
-          sheetOpenFields,
+          alsoOpenSheetFrom,
           inlineEditable: editable
         })
       }
@@ -245,8 +245,9 @@ describe('blocks/lens/components/LensTable empty text', () => {
 
   it('opens the sheet from an additional text column without taking over links', async () => {
     const record = { code: 'A', name: 'Draft', id: { value: 1, display: 'DOC-1', path: '/documents/1' } }
-    const { wrapper, edit } = await mountTable([record], { select: ['code', 'name', 'id'], sheetOpenFields: ['name', 'id'] })
+    const { wrapper, edit } = await mountTable([record], { select: ['code', 'name', 'id'], alsoOpenSheetFrom: ['name', 'id'] })
 
+    expect(cell(wrapper, 'code').find('button').exists()).toBe(true)
     await cell(wrapper, 'name').get('button').trigger('click')
     expect(edit.openSheet).toHaveBeenCalledWith(record)
     expect(cell(wrapper, 'id').get('a').attributes('href')).toBe('/documents/1')
@@ -301,7 +302,7 @@ describe('blocks/lens/components/LensTable empty text', () => {
 
   it('shows the empty text on editable cells but edits the real blank value', async () => {
     const record = { code: 'DOC-1', name: null, memo: null }
-    const { wrapper, edit } = await mountTable([record], { editable: true, sheetOpenFields: ['name'] })
+    const { wrapper, edit } = await mountTable([record], { editable: true, alsoOpenSheetFrom: ['name'] })
 
     const name = cell(wrapper, 'name').find('.LensTableEditableCell')
     expect(name.find('.value').text()).toBe('Untitled')

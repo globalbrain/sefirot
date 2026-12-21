@@ -92,7 +92,7 @@ export interface Props {
   sheetId?: string | number | null
 
   // Additional text columns that open the detail sheet when they have no other action.
-  sheetOpenFields?: string[]
+  alsoOpenSheetFrom?: string[]
 
   // Fields that are clickable to emit `cell-clicked` event when clicked.
   clickableFields?: string[]
@@ -155,7 +155,7 @@ export interface Props {
   // still be set on creation (via a `showOnCreate` field).
   //
   // A visible index-field cell or an additional plain text column in
-  // `sheetOpenFields` can open the sheet when rows carry the identifier.
+  // `alsoOpenSheetFrom` can open the sheet when rows carry the identifier.
   // A bound `sheetId` can also open a record outside the current page.
   //
   // Turning this on also enables `creatable`, `deletable`, and `inlineEditable`
@@ -1738,7 +1738,7 @@ defineExpose({
             :index-field="tableIndexField"
             :selected
             :clickable-fields
-            :sheet-open-fields
+            :also-open-sheet-from
             :inline-editable
             @filter-updated="onInlineFilterUpdated"
             @sort-updated="onSortUpdated"
