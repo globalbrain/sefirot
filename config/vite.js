@@ -33,8 +33,8 @@ export const baseConfig = {
     include: [
       ...files,
       '@globalbrain/sefirot/dompurify',
-      '@tinyhttp/content-disposition',
       '@tinyhttp/cookie',
+      'content-disposition',
       'dompurify',
       'html2canvas',
       'markdown-it > entities',
