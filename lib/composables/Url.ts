@@ -15,7 +15,6 @@ export interface UseUrlQuerySyncOptions {
  * Sync between the given state and the URL query params.
  *
  * Caveats:
- * - Vulnerable to prototype pollution.
  * - Does not support objects inside arrays.
  */
 export function useUrlQuerySync(
@@ -144,18 +143,27 @@ function flattenObject(obj: Record<string, any>, path: string[] = []): Record<st
   return result
 }
 
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 function unflattenObject(obj: Record<string, any>): Record<string, any> {
   const result: Record<string, any> = {}
 
   for (const key in obj) {
     const value = obj[key]
+    const keys = key.split('.')
+
+    if (keys.some((k) => UNSAFE_KEYS.has(k))) {
+      continue
+    }
 
     let target = result
-    const keys = key.split('.')
 
     for (let i = 0; i < keys.length - 1; i++) {
       const k = keys[i]
-      target = target[k] = target[k] || {}
+      if (!Object.hasOwn(target, k)) {
+        target[k] = {}
+      }
+      target = target[k]
     }
 
     target[keys[keys.length - 1]] = value
@@ -166,6 +174,10 @@ function unflattenObject(obj: Record<string, any>): Record<string, any> {
 
 function deepAssign(target: Record<string, any>, source: Record<string, any>) {
   for (const key in source) {
+    if (UNSAFE_KEYS.has(key)) {
+      continue
+    }
+
     const value = source[key]
 
     if (Array.isArray(value)) {
